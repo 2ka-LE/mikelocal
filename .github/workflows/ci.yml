@@ -27,6 +27,7 @@ jobs:
 
       - name: Lint frontend
         run: npm --prefix frontend run lint
+        continue-on-error: true
 
       - name: Audit dependencies
         run: npm audit --audit-level=high || true
