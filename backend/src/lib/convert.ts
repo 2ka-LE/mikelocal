@@ -4,13 +4,22 @@ import { safeSpawnEnv } from "./safeSpawn";
 import { bundledSofficePath } from "./libreofficeStatus";
 
 let _convert:
-  | ((buf: Buffer, ext: string, filter: undefined) => Promise<Buffer>)
+  | ((
+      buf: Buffer,
+      ext: string,
+      filter: undefined,
+      options: { sofficeBinaryPaths?: string[] },
+    ) => Promise<Buffer>)
   | null = null;
 
 async function getConvert() {
   if (!_convert) {
     const libre = await import("libreoffice-convert");
-    _convert = promisify(libre.default.convert.bind(libre.default));
+    // Use convertWithOptions (not the bare convert) so we can pass an
+    // explicit soffice binary path via sofficeBinaryPaths — see docxToPdf.
+    _convert = promisify(
+      libre.default.convertWithOptions.bind(libre.default),
+    );
   }
   return _convert;
 }
@@ -63,12 +72,13 @@ async function withScrubbedEnv<T>(fn: () => Promise<T>): Promise<T> {
   const original = process.env;
   // Object.defineProperty assignment — process.env is a special object on
   // some Node versions, plain assignment works.
+  //
+  // The scrub's sole job is to strip JWT_SECRET and the AI provider API keys
+  // from the env block soffice inherits. The soffice binary path is NOT
+  // supplied via env: libreoffice-convert ignores LIBRE_OFFICE_PATH (it reads
+  // LIBRE_OFFICE_EXE on Windows), so we pass the bundled binary explicitly
+  // through sofficeBinaryPaths in docxToPdf instead.
   const scrubbed = safeSpawnEnv();
-  // Pin libreoffice-convert to the bundled binary so it never resolves
-  // to a stale system install. Honored as LIBRE_OFFICE_PATH by the
-  // package; harmless on platforms without a bundle (null path skipped).
-  const bundled = bundledSofficePath();
-  if (bundled) scrubbed.LIBRE_OFFICE_PATH = bundled;
   process.env = scrubbed;
   try {
     return await fn();
@@ -92,7 +102,14 @@ export async function docxToPdf(buffer: Buffer): Promise<Buffer> {
   const run = async () => {
     const convert = await getConvert();
     const normalized = await normalizeDocxZipPaths(buffer);
-    const work = withScrubbedEnv(() => convert(normalized, ".pdf", undefined));
+    // Pin conversion to the bundled soffice binary. On macOS/Linux there is
+    // no bundle (bundledSofficePath returns null), so pass no override and
+    // let libreoffice-convert fall back to its PATH/known-dir lookup.
+    const bundled = bundledSofficePath();
+    const options = bundled ? { sofficeBinaryPaths: [bundled] } : {};
+    const work = withScrubbedEnv(() =>
+      convert(normalized, ".pdf", undefined, options),
+    );
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(

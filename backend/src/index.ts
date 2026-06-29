@@ -25,6 +25,26 @@ import { downloadsRouter } from "./routes/downloads";
 import { authRouter } from "./routes/auth";
 import { filesRouter } from "./routes/files";
 
+// Global safety net for out-of-band async throws that escape the Express
+// pipeline — e.g. a dependency throwing from a Promise `.finally` on a later
+// tick. Notably, libreoffice-convert's temp-dir cleanup can throw ENOTEMPTY on
+// Windows after a failed conversion; without these handlers that throw is
+// fatal and kills the backend process, which the app surfaces as
+// "Failed to fetch" on every subsequent request.
+//
+// Deliberate policy: log and stay alive (no process.exit). This is a
+// single-user local desktop backend — keeping the user's session responsive
+// outweighs the textbook "crash on uncaughtException" stance, and the throws
+// we actually see here (temp cleanup) don't corrupt app/DB state. Full logging
+// preserves diagnosability via <workspace>/.mike/logs. Request-scoped errors
+// are still handled by the Express error middleware below.
+process.on("unhandledRejection", (reason) => {
+  console.error("[unhandledRejection]", reason);
+});
+process.on("uncaughtException", (err) => {
+  console.error("[uncaughtException]", err);
+});
+
 const app = express();
 
 app.use(
