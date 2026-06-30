@@ -1,4 +1,5 @@
 import * as crypto from "crypto";
+import { getJwtSecret } from "../lib/jwtSecret";
 
 /**
  * Minimal HS256 JWT helpers backed by Node `crypto`. Avoids the `jsonwebtoken`
@@ -30,14 +31,6 @@ function b64urlDecode(input: string): Buffer {
   return Buffer.from(padded + pad, "base64");
 }
 
-function getSecret(): Buffer {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) {
-    throw new Error("JWT_SECRET is not configured");
-  }
-  return Buffer.from(secret, "hex");
-}
-
 export function signLocalJwt(
   sub: string,
   email: string,
@@ -55,7 +48,7 @@ export function signLocalJwt(
   );
   const signing = `${header}.${payload}`;
   const sig = crypto
-    .createHmac("sha256", getSecret())
+    .createHmac("sha256", getJwtSecret())
     .update(signing)
     .digest();
   return `${signing}.${b64url(sig)}`;
@@ -85,7 +78,7 @@ export function verifyLocalJwt(token: string): VerifiedJwt {
   }
 
   const expected = crypto
-    .createHmac("sha256", getSecret())
+    .createHmac("sha256", getJwtSecret())
     .update(`${headerB64}.${payloadB64}`)
     .digest();
   const provided = b64urlDecode(sigB64);

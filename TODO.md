@@ -56,7 +56,7 @@ Deferred Important items (full list in `CODE-REVIEW-0.2.0.md`):
 - ~~Add a global Express error handler; align body limit (50mb) with upload limit (100mb)~~ — landed (handler returns generic 500, body limit now matches `MAX_UPLOAD_SIZE_BYTES`)
 - ~~Use `127.0.0.1` instead of `localhost` in `getSignedUrl`~~ — landed
 - ~~LibreOffice convert: 60s timeout + max output size~~ — landed (60s timeout, 200MB cap) cap
-- `JWT_SECRET` length check at startup (≥32 bytes hex)
+- ~~`JWT_SECRET` length check at startup (≥32 bytes hex)~~ — landed (`backend/src/lib/jwtSecret.ts`: shared `getJwtSecret` with ≥32-byte guard + `ensureJwtSecret` startup check — fails fast under Electron, auto-generates for standalone dev)
 - ~~Frontend: drop dead `incrementMessageCredits` PATCH~~ — landed (function deleted; no callers in `frontend/src`, contrary to reviewer's claim it fired per turn)
 - ~~Frontend: cache JWT at module scope rather than IPC-fetch on every API call~~ — landed (`frontend/src/lib/supabase.ts` cachedBridge, cleared in `signOut`)
 - Frontend: `useCapabilities` cache never refreshes (UI lies if LO installed mid-session — though we now bundle, so lower urgency)

@@ -11,6 +11,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as crypto from "crypto";
 import { getServerPort } from "./serverPort";
+import { getJwtSecret } from "./jwtSecret";
 
 function workspacePath(): string {
   const ws = process.env.WORKSPACE_PATH;
@@ -128,12 +129,6 @@ function b64url(input: Buffer | string): string {
     .replace(/=+$/, "")
     .replace(/\+/g, "-")
     .replace(/\//g, "_");
-}
-
-function getJwtSecret(): Buffer {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) throw new Error("JWT_SECRET is not configured");
-  return Buffer.from(secret, "hex");
 }
 
 export function signFileToken(

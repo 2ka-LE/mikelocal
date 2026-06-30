@@ -10,6 +10,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import cors from "cors";
 import * as fs from "fs";
 import * as path from "path";
+import { ensureJwtSecret } from "./lib/jwtSecret";
 import { runMigrations } from "./db/migrate";
 import { probeLibreOffice } from "./lib/libreofficeStatus";
 import { setServerPort } from "./lib/serverPort";
@@ -72,6 +73,11 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   }
   res.status(500).json({ detail: "Internal server error" });
 });
+
+// Validate the signing secret before accepting traffic so a missing/short
+// JWT_SECRET fails fast with a clear message instead of a confusing 401 on
+// the first authenticated request.
+ensureJwtSecret();
 
 if (process.env.WORKSPACE_PATH) {
   try {
