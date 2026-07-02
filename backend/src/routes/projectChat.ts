@@ -3,6 +3,7 @@ import { requireAuth } from "../middleware/auth";
 import { createServerSupabase } from "../lib/supabase";
 import {
     buildProjectDocContext,
+    buildEditLedger,
     buildMessages,
     buildWorkflowStore,
     enrichWithPriorEvents,
@@ -136,10 +137,13 @@ projectChatRouter.post("/", requireAuth, async (req, res) => {
         systemPromptExtra += `\n\nUSER-ATTACHED DOCUMENTS FOR THIS TURN:\nThe user has attached the following document(s) directly to their latest message. Treat these as the primary focus of the request unless their message clearly says otherwise.\n${lines.join("\n")}`;
     }
 
+    const editLedger = await buildEditLedger(docIndex, db);
     const apiMessages = buildMessages(
         messagesForLLM,
         docAvailability,
         systemPromptExtra,
+        undefined,
+        editLedger,
     );
 
     const workflowStore = await buildWorkflowStore(userId, userEmail, db);

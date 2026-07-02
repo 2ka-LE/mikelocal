@@ -3,6 +3,7 @@ import { requireAuth } from "../middleware/auth";
 import { createServerSupabase } from "../lib/supabase";
 import {
     buildDocContext,
+    buildEditLedger,
     buildMessages,
     enrichWithPriorEvents,
     buildWorkflowStore,
@@ -416,7 +417,14 @@ chatRouter.post("/", requireAuth, async (req, res) => {
         db,
         docIndex,
     );
-    const apiMessages = buildMessages(enrichedMessages, docAvailability);
+    const editLedger = await buildEditLedger(docIndex, db);
+    const apiMessages = buildMessages(
+        enrichedMessages,
+        docAvailability,
+        undefined,
+        undefined,
+        editLedger,
+    );
 
     const workflowStore = await buildWorkflowStore(userId, userEmail, db);
 

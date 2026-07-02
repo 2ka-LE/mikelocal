@@ -576,11 +576,114 @@ export async function enrichWithPriorEvents(
     return enriched;
 }
 
+// Ledger tuning. Bounded so a large redline can't blow up the prompt: cost
+// tracks the number of *currently-relevant* edits, not conversation length.
+const EDIT_LEDGER_MAX_ENTRIES = 40;
+// Accepted/rejected edits older than this drop out — the model only needs
+// everything still pending plus recently-settled decisions.
+const EDIT_LEDGER_RESOLVED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const EDIT_LEDGER_EXCERPT_CHARS = 160;
+
+function ledgerExcerpt(s: string | null | undefined): string {
+    const t = (s ?? "").replace(/\s+/g, " ").trim();
+    return t.length > EDIT_LEDGER_EXCERPT_CHARS
+        ? `${t.slice(0, EDIT_LEDGER_EXCERPT_CHARS)}…`
+        : t;
+}
+
+/**
+ * Build a compact "edit ledger": the current status of every tracked-change
+ * edit on the documents in scope this turn.
+ *
+ * Sourced LIVE from `document_edits` (the source of truth for accept/reject),
+ * NOT from the frozen `status:"pending"` snapshots embedded in old
+ * `chat_messages` events. This is what makes it correct where turn-replay
+ * approaches fail: a pending edit from 40 turns ago is as visible as one from
+ * last turn, and an accept/reject done via the review UI (which writes no chat
+ * message at all) shows up immediately.
+ *
+ * Scope reuses the documents already resolved into `docIndex` for this turn, so
+ * there is no extra document-discovery cost. Returns "" when there is nothing
+ * relevant, so the caller can omit the section entirely (mirrors how the
+ * AVAILABLE DOCUMENTS block is omitted when empty).
+ */
+export async function buildEditLedger(
+    docIndex: DocIndex,
+    db: ReturnType<typeof createServerSupabase>,
+): Promise<string> {
+    const slugByDocumentId = new Map<string, string>();
+    for (const [slug, info] of Object.entries(docIndex)) {
+        if (info.document_id) slugByDocumentId.set(info.document_id, slug);
+    }
+    const ids = [...slugByDocumentId.keys()];
+    if (ids.length === 0) return "";
+
+    const { data: rows } = await db
+        .from("document_edits")
+        .select(
+            "document_id, change_id, deleted_text, inserted_text, status, created_at, resolved_at",
+        )
+        .in("document_id", ids)
+        .order("created_at", { ascending: true });
+
+    type EditRow = {
+        document_id: string;
+        change_id: string;
+        deleted_text: string | null;
+        inserted_text: string | null;
+        status: "pending" | "accepted" | "rejected";
+        created_at?: string | null;
+        resolved_at?: string | null;
+    };
+    const all = (rows ?? []) as unknown as EditRow[];
+    if (all.length === 0) return "";
+
+    const now = Date.now();
+    // Every pending edit stays; accepted/rejected stay only if settled recently.
+    const relevant = all.filter((e) => {
+        if (e.status === "pending") return true;
+        const t = e.resolved_at ? Date.parse(e.resolved_at) : NaN;
+        return Number.isFinite(t) && now - t <= EDIT_LEDGER_RESOLVED_MAX_AGE_MS;
+    });
+    if (relevant.length === 0) return "";
+
+    // Pending first (most actionable); resolved ones keep their chronological
+    // order after (created_at ascending from the query).
+    const pending = relevant.filter((e) => e.status === "pending");
+    const resolved = relevant.filter((e) => e.status !== "pending");
+    const ordered = [...pending, ...resolved];
+
+    const shown = ordered.slice(0, EDIT_LEDGER_MAX_ENTRIES);
+    const lines = shown.map((e) => {
+        const slug = slugByDocumentId.get(e.document_id) ?? e.document_id;
+        const del = ledgerExcerpt(e.deleted_text);
+        const ins = ledgerExcerpt(e.inserted_text);
+        let change: string;
+        if (del && ins) change = `replace "${del}" → "${ins}"`;
+        else if (ins) change = `insert "${ins}"`;
+        else if (del) change = `delete "${del}"`;
+        else change = "(no-op)";
+        return `- [${slug}] ${e.status.toUpperCase()}: ${change}`;
+    });
+    const overflow = ordered.length - shown.length;
+    if (overflow > 0) {
+        lines.push(`- …and ${overflow} more edit(s) not shown.`);
+    }
+
+    return (
+        "EDIT LEDGER — current status of tracked-change edits on the documents above. " +
+        "This is the live accepted/pending/rejected state from the document store; " +
+        "trust it over your memory of what was proposed or approved in earlier turns:\n" +
+        lines.join("\n")
+    );
+}
+
 export function buildMessages(
     messages: ChatMessage[],
     docAvailability: { doc_id: string; filename: string; folder_path?: string }[],
     systemPromptExtra?: string,
     docIndex?: DocIndex,
+    editLedger?: string,
 ) {
     const formatted: unknown[] = [];
     let systemContent = SYSTEM_PROMPT;
@@ -597,6 +700,10 @@ export function buildMessages(
         }
         systemContent +=
             "\nYou do NOT retain document content between conversation turns. You MUST call read_document (or fetch_documents) at the start of every response that involves a document's content, even if you have read it in a previous turn. Failure to do so will result in hallucinated or stale content.\n---\n";
+    }
+
+    if (editLedger && editLedger.trim()) {
+        systemContent += `\n\n---\n${editLedger.trim()}\n---\n`;
     }
     formatted.push({ role: "system", content: systemContent });
 
